@@ -53,6 +53,7 @@ from .audio_recognition import (
     _EndOfTurnInfo,
     _PreemptiveGenerationInfo,
 )
+from .interruption_filter import InterruptionConfig, InterruptionFilter
 from .events import (
     AgentFalseInterruptionEvent,
     ErrorEvent,
@@ -141,6 +142,14 @@ class AgentActivity(RecognitionHooks):
 
         self._on_enter_task: asyncio.Task | None = None
         self._on_exit_task: asyncio.Task | None = None
+
+        # Initialize interruption filter with session config
+        interruption_config = (
+            self._session.options.interruption_config
+            if hasattr(self._session.options, 'interruption_config') and self._session.options.interruption_config
+            else InterruptionConfig()
+        )
+        self._interruption_filter = InterruptionFilter(interruption_config)
 
         if (
             isinstance(self.llm, llm.RealtimeModel)
@@ -1344,6 +1353,25 @@ class AgentActivity(RecognitionHooks):
     def on_end_of_turn(self, info: _EndOfTurnInfo) -> bool:
         # IMPORTANT: This method is sync to avoid it being cancelled by the AudioRecognition
         # We explicitly create a new task here
+
+        # Check if this transcript should be ignored based on agent state
+        agent_is_speaking = (
+            self._current_speech is not None 
+            and not self._current_speech.interrupted
+        )
+        
+        if self._interruption_filter.should_ignore_transcript(
+            info.new_transcript, agent_is_speaking
+        ):
+            logger.info(
+                "Filtering interruption: filler word while agent speaking",
+                extra={
+                    "transcript": info.new_transcript,
+                    "agent_speaking": agent_is_speaking,
+                },
+            )
+            # Return False to indicate the turn was not committed
+            return False
 
         if self._scheduling_paused:
             self._cancel_preemptive_generation()
