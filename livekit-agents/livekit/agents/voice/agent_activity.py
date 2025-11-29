@@ -1194,6 +1194,24 @@ class AgentActivity(RecognitionHooks):
             if len(split_words(text, split_character=True)) < opt.min_interruption_words:
                 return
 
+        # Check if this is a filler word that should be ignored
+        if self._audio_recognition is not None and hasattr(self, "_interruption_filter"):
+            current_text = self._audio_recognition.current_transcript
+            agent_is_speaking = (
+                self._current_speech is not None
+                and not self._current_speech.interrupted
+            )
+            
+            if self._interruption_filter.should_ignore_transcript(current_text, agent_is_speaking):
+                logger.info(
+                    "Ignoring audio activity: filler word detected",
+                    extra={
+                        "transcript": current_text,
+                        "agent_speaking": agent_is_speaking,
+                    },
+                )
+                return
+
         if self._rt_session is not None:
             self._rt_session.start_user_activity()
 
